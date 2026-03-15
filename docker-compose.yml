@@ -1,0 +1,83 @@
+# PahoConnect – Docker Compose
+# Avvio: docker compose up -d --build
+#
+# IMPORTANTE: prima di avviare, crea il file backend/.env
+# copiando backend/.env.example e compilando i valori mancanti.
+#
+# NEXT_PUBLIC_API_URL deve essere l'IP raggiungibile dal BROWSER
+# (non l'hostname interno Docker). Modifica con l'IP del tuo Raspberry Pi.
+
+services:
+
+  # ── Broker MQTT ─────────────────────────────────────────────────────────────
+  # Se Mosquitto è già in esecuzione sull'host, commenta questo servizio
+  # e aggiorna MQTT_DEFAULT_HOST nel servizio backend con l'IP dell'host.
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: paho_mosquitto
+    ports:
+      - "1883:1883"   # MQTT nativo
+      - "9001:9001"   # WebSocket (browser → mqtt.js)
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/#", "-C", "1", "-i", "healthcheck", "-W", "3"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Backend FastAPI ──────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: paho_backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      # Sovrascrive DATABASE_URL per usare il volume persistente
+      DATABASE_URL: sqlite+aiosqlite:////app/data/pahoconnect.db
+      # Mosquitto interno alla rete Docker
+      MQTT_DEFAULT_HOST: mosquitto
+      MQTT_DEFAULT_PORT: "1883"
+      # Origini CORS consentite (aggiungi l'IP LAN se accedi da altri dispositivi)
+      ALLOWED_ORIGINS: "http://localhost:9002,http://192.168.1.31:9002"
+    volumes:
+      - backend_data:/app/data
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "sh", "-c", "wget -qO- http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  # ── Frontend Next.js ─────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # URL del backend raggiungibile dal BROWSER (IP LAN del Raspberry Pi)
+        NEXT_PUBLIC_API_URL: http://192.168.1.31:8000
+    container_name: paho_frontend
+    ports:
+      - "9002:9002"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+# ── Volumi persistenti ───────────────────────────────────────────────────────
+volumes:
+  mosquitto_data:
+  mosquitto_log:
+  backend_data:

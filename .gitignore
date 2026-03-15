@@ -1,0 +1,7 @@
+# Variabili d'ambiente (non committare mai segreti)
+*.env
+.env
+
+# OS
+.DS_Store
+Thumbs.db
