@@ -4,36 +4,29 @@
 #
 # PREREQUISITI:
 #   - Crea backend/.env copiando backend/.env.example
-#   - Mosquitto DEVE girare sull'host (native service) – vedi nota sotto
-#
-# NOTA MOSQUITTO:
-#   Il servizio mosquitto è commentato perché Mosquitto gira già nativamente
-#   sull'host Raspberry Pi. Il backend raggiunge il broker tramite
-#   host.docker.internal (alias automatico per l'IP dell'host Docker).
-#   Se vuoi usare il Mosquitto containerizzato, decommenta il blocco mosquitto
-#   e ripristina depends_on nel servizio backend.
+#   - Il Mosquitto nativo sull'host deve essere FERMATO (vedi README)
+#     sudo systemctl stop mosquitto
+#     sudo systemctl disable mosquitto
 
 services:
 
-  # ── Broker MQTT (DISABILITATO – usa il Mosquitto nativo sull'host) ───────────
-  # Per abilitare: decommenta tutto il blocco e il depends_on nel backend.
-  #
-  # mosquitto:
-  #   image: eclipse-mosquitto:2
-  #   container_name: paho_mosquitto
-  #   ports:
-  #     - "1883:1883"
-  #     - "9001:9001"
-  #   volumes:
-  #     - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-  #     - mosquitto_data:/mosquitto/data
-  #     - mosquitto_log:/mosquitto/log
-  #   restart: unless-stopped
-  #   healthcheck:
-  #     test: ["CMD", "mosquitto_sub", "-t", "$$SYS/#", "-C", "1", "-i", "healthcheck", "-W", "3"]
-  #     interval: 30s
-  #     timeout: 10s
-  #     retries: 3
+  # ── Broker MQTT ───────────────────────────────────────────────────────────────
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: paho_mosquitto
+    ports:
+      - "1883:1883"   # MQTT nativo (backend, client nativi)
+      - "9001:9001"   # WebSocket (browser → mqtt.js)
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/#", "-C", "1", "-i", "healthcheck", "-W", "3"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
   # ── Backend FastAPI ──────────────────────────────────────────────────────────
   backend:
@@ -48,16 +41,15 @@ services:
     environment:
       # Volume persistente per il database SQLite
       DATABASE_URL: sqlite+aiosqlite:////app/data/pahoconnect.db
-      # host.docker.internal → punta all'host Docker (Raspberry Pi)
-      # Su Linux è necessario extra_hosts (vedi sotto)
-      MQTT_DEFAULT_HOST: host.docker.internal
+      # Mosquitto interno alla rete Docker (nome servizio = hostname)
+      MQTT_DEFAULT_HOST: mosquitto
       MQTT_DEFAULT_PORT: "1883"
       ALLOWED_ORIGINS: "http://localhost:9002,http://192.168.1.31:9002"
-    extra_hosts:
-      # Rende host.docker.internal disponibile su Linux (nativo su Mac/Win)
-      - "host.docker.internal:host-gateway"
     volumes:
       - backend_data:/app/data
+    depends_on:
+      mosquitto:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "sh", "-c", "wget -qO- http://localhost:8000/health || exit 1"]
@@ -84,6 +76,6 @@ services:
 
 # ── Volumi persistenti ────────────────────────────────────────────────────────
 volumes:
-  # mosquitto_data:   # decommenta se usi il Mosquitto containerizzato
-  # mosquitto_log:    # decommenta se usi il Mosquitto containerizzato
+  mosquitto_data:
+  mosquitto_log:
   backend_data:
